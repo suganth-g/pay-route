@@ -1,0 +1,10 @@
+import PlaceholderPage from '../components/common/PlaceholderPage'
+
+export default function SettingsPage() {
+  return (
+    <PlaceholderPage
+      title="Settings"
+      description="Configure workspace preferences, notifications, and system defaults."
+    />
+  )
+}
