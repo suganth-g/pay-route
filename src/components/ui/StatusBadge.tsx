@@ -17,11 +17,11 @@ const statusStyles: Record<string, string> = {
   FAILED: 'bg-danger-50 text-danger-700 border-danger-100',
   down: 'bg-danger-50 text-danger-700 border-danger-100',
   pending: 'bg-warning-50 text-warning-700 border-warning-100',
-  PROCESSING: 'bg-warning-50 text-warning-700 border-warning-100',
+  PROCESSING: 'bg-primary-50 text-primary-700 border-primary-100',
   degraded: 'bg-warning-50 text-warning-700 border-warning-100',
   unknown: 'bg-warning-50 text-warning-700 border-warning-100',
   UNKNOWN: 'bg-warning-50 text-warning-700 border-warning-100',
-  CREATED: 'bg-primary-50 text-primary-700 border-primary-100',
+  CREATED: 'bg-surface-200 text-navy-700 border-surface-300',
 }
 
 export default function StatusBadge({ status }: StatusBadgeProps) {

@@ -1,15 +1,18 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ChevronLeft,
   ChevronRight,
   Eye,
   Inbox,
+  RefreshCw,
   RotateCcw,
   Search,
 } from 'lucide-react'
-import { managedPayments } from '../data/paymentsMockData'
+import { managedPayments, MOCK_TODAY_ISO } from '../data/paymentsMockData'
 import type {
+  CustomDateRange,
+  DateRangePreset,
   GatewayId,
   MetricCard,
   OrchestrationPaymentStatus,
@@ -19,9 +22,10 @@ import PageHeader from '../components/common/PageHeader'
 import Card from '../components/ui/Card'
 import MetricCardComponent from '../components/ui/MetricCardComponent'
 import StatusBadge from '../components/ui/StatusBadge'
+import ToastContainer, { type ToastMessage } from '../components/ui/Toast'
 import { cn } from '../utils/cn'
 
-const PAGE_SIZE = 6
+type PaymentDateFilter = 'all' | DateRangePreset
 
 const statusFilterOptions: {
   value: 'ALL' | OrchestrationPaymentStatus
@@ -42,24 +46,67 @@ const gatewayFilterOptions: { value: 'ALL' | GatewayId; label: string }[] = [
   { value: 'Gateway C', label: 'Gateway C' },
 ]
 
+const datePresetOptions: { value: PaymentDateFilter; label: string }[] = [
+  { value: 'all', label: 'All Dates' },
+  { value: 'today', label: 'Today' },
+  { value: '7d', label: 'Last 7 Days' },
+  { value: '30d', label: 'Last 30 Days' },
+  { value: 'custom', label: 'Custom Date Range' },
+]
+
+const pageSizeOptions = [5, 10, 15]
+
+function diffDaysFromToday(isoDate: string): number {
+  const today = new Date(`${MOCK_TODAY_ISO}T00:00:00`)
+  const target = new Date(`${isoDate}T00:00:00`)
+  return Math.round((today.getTime() - target.getTime()) / (1000 * 60 * 60 * 24))
+}
+
 export default function Payments() {
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | OrchestrationPaymentStatus>('ALL')
   const [gatewayFilter, setGatewayFilter] = useState<'ALL' | GatewayId>('ALL')
-  const [dateFilter, setDateFilter] = useState('')
+  const [dateFilter, setDateFilter] = useState<PaymentDateFilter>('all')
+  const [customRange, setCustomRange] = useState<CustomDateRange>({
+    startDate: '2026-11-25',
+    endDate: MOCK_TODAY_ISO,
+  })
+  const [pageSize, setPageSize] = useState<number>(10)
   const [currentPage, setCurrentPage] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
+  const [toasts, setToasts] = useState<ToastMessage[]>([])
   const timerRef = useRef<number | null>(null)
+  const toastIdRef = useRef(0)
 
-  const triggerFilterRefresh = () => {
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
+
+  const pushToast = (message: string, variant: ToastMessage['variant'] = 'info') => {
+    toastIdRef.current += 1
+    const id = toastIdRef.current
+    setToasts((prev) => [...prev, { id, message, variant }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 3000)
+  }
+
+  const triggerFilterRefresh = (toastMessage?: string) => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current)
     }
     setIsLoading(true)
     timerRef.current = window.setTimeout(() => {
       setIsLoading(false)
-    }, 140)
+      if (toastMessage) {
+        pushToast(toastMessage, 'success')
+      }
+    }, 180)
   }
 
   const summaryCards: MetricCard[] = useMemo(() => {
@@ -125,53 +172,77 @@ export default function Payments() {
       const matchesGateway =
         gatewayFilter === 'ALL' || payment.gateway === gatewayFilter
 
-      const matchesDate = !dateFilter || payment.createdDate === dateFilter
+      let matchesDate = true
+      if (dateFilter === 'today') {
+        matchesDate = payment.createdDate === MOCK_TODAY_ISO
+      } else if (dateFilter === '7d') {
+        const diff = diffDaysFromToday(payment.createdDate)
+        matchesDate = diff >= 0 && diff <= 7
+      } else if (dateFilter === '30d') {
+        const diff = diffDaysFromToday(payment.createdDate)
+        matchesDate = diff >= 0 && diff <= 30
+      } else if (dateFilter === 'custom') {
+        matchesDate =
+          (!customRange.startDate || payment.createdDate >= customRange.startDate) &&
+          (!customRange.endDate || payment.createdDate <= customRange.endDate)
+      }
 
       return matchesSearch && matchesStatus && matchesGateway && matchesDate
     })
-  }, [searchQuery, statusFilter, gatewayFilter, dateFilter])
+  }, [searchQuery, statusFilter, gatewayFilter, dateFilter, customRange])
 
-  const totalPages = Math.max(1, Math.ceil(filteredPayments.length / PAGE_SIZE))
+  const totalPages = Math.max(1, Math.ceil(filteredPayments.length / pageSize))
   const safePage = Math.min(currentPage, totalPages)
 
   const paginatedPayments = useMemo(() => {
-    const startIdx = (safePage - 1) * PAGE_SIZE
-    return filteredPayments.slice(startIdx, startIdx + PAGE_SIZE)
-  }, [filteredPayments, safePage])
+    const startIdx = (safePage - 1) * pageSize
+    return filteredPayments.slice(startIdx, startIdx + pageSize)
+  }, [filteredPayments, safePage, pageSize])
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     statusFilter !== 'ALL' ||
     gatewayFilter !== 'ALL' ||
-    dateFilter !== ''
+    dateFilter !== 'all'
 
   const handleClearFilters = () => {
     setSearchQuery('')
     setStatusFilter('ALL')
     setGatewayFilter('ALL')
-    setDateFilter('')
+    setDateFilter('all')
     setCurrentPage(1)
-    triggerFilterRefresh()
+    triggerFilterRefresh('All filters cleared')
   }
 
   const startRecord =
-    filteredPayments.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1
-  const endRecord = Math.min(safePage * PAGE_SIZE, filteredPayments.length)
+    filteredPayments.length === 0 ? 0 : (safePage - 1) * pageSize + 1
+  const endRecord = Math.min(safePage * pageSize, filteredPayments.length)
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
         <PageHeader
           title="Payments"
-          description="Inspect orchestrated INR payments, filter by lifecycle status or simulated gateway, and review attempt histories."
+          description="Monitor, search and manage payment transactions."
         />
-        <span className="inline-flex w-fit shrink-0 items-center rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
-          Illustrative Mock Data · INR
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
+            Illustrative Mock Data · INR
+          </span>
+          <button
+            type="button"
+            onClick={() => triggerFilterRefresh('Simulated payments feed refreshed')}
+            disabled={isLoading}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-surface-300 bg-surface-50 px-3 text-xs font-semibold text-navy-700 shadow-xs transition-colors hover:bg-surface-200 disabled:opacity-60"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* Summary Cards */}
+      {/* Four Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {summaryCards.map((card) => (
           <MetricCardComponent key={card.id} metric={card} />
@@ -180,81 +251,128 @@ export default function Payments() {
 
       {/* Search, Filters & Table */}
       <Card padding="sm">
-        {/* Filter Controls */}
-        <div className="mb-4 flex flex-col gap-3 px-2 pt-2 lg:flex-row lg:items-center lg:justify-between">
-          {/* Search */}
-          <div className="relative flex-1 lg:max-w-sm">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-300" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value)
-                setCurrentPage(1)
-              }}
-              placeholder="Search Payment ID, Merchant, or Order ID..."
-              aria-label="Search payments"
-              className="h-9 w-full rounded-lg border border-surface-300 bg-surface-100 pl-9 pr-3 text-sm text-navy-800 placeholder-navy-300 outline-none focus:border-primary-400 focus:bg-surface-50 focus:ring-2 focus:ring-primary-100"
-            />
+        <div className="mb-4 space-y-3 px-2 pt-2">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Search */}
+            <div className="relative flex-1 lg:max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-300" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setCurrentPage(1)
+                }}
+                placeholder="Search Payment ID, Merchant, or Order ID..."
+                aria-label="Search payments"
+                className="h-9 w-full rounded-lg border border-surface-300 bg-surface-100 pl-9 pr-3 text-sm text-navy-800 placeholder-navy-300 outline-none focus:border-primary-400 focus:bg-surface-50 focus:ring-2 focus:ring-primary-100"
+              />
+            </div>
+
+            {/* Dropdowns */}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as 'ALL' | OrchestrationPaymentStatus)
+                  setCurrentPage(1)
+                  triggerFilterRefresh()
+                }}
+                aria-label="Filter by payment status"
+                className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+              >
+                {statusFilterOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={gatewayFilter}
+                onChange={(e) => {
+                  setGatewayFilter(e.target.value as 'ALL' | GatewayId)
+                  setCurrentPage(1)
+                  triggerFilterRefresh()
+                }}
+                aria-label="Filter by gateway"
+                className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+              >
+                {gatewayFilterOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={dateFilter}
+                onChange={(e) => {
+                  setDateFilter(e.target.value as PaymentDateFilter)
+                  setCurrentPage(1)
+                  triggerFilterRefresh()
+                }}
+                aria-label="Filter by date range"
+                className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+              >
+                {datePresetOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleClearFilters}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-surface-300 bg-surface-50 px-3 text-xs font-medium text-navy-600 transition-colors hover:bg-surface-200 hover:text-navy-900"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Clear filters</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Dropdowns & Date */}
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as 'ALL' | OrchestrationPaymentStatus)
-                setCurrentPage(1)
-                triggerFilterRefresh()
-              }}
-              aria-label="Filter by payment status"
-              className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-            >
-              {statusFilterOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          {/* Custom Date Range + Matching Results Count */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-navy-500">
+              <span className="font-semibold text-navy-800">
+                {filteredPayments.length}
+              </span>{' '}
+              matching payment{filteredPayments.length === 1 ? '' : 's'}
+            </p>
 
-            <select
-              value={gatewayFilter}
-              onChange={(e) => {
-                setGatewayFilter(e.target.value as 'ALL' | GatewayId)
-                setCurrentPage(1)
-                triggerFilterRefresh()
-              }}
-              aria-label="Filter by gateway"
-              className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-            >
-              {gatewayFilterOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-
-            <input
-              type="date"
-              value={dateFilter}
-              onChange={(e) => {
-                setDateFilter(e.target.value)
-                setCurrentPage(1)
-                triggerFilterRefresh()
-              }}
-              aria-label="Filter by created date"
-              className="h-9 rounded-lg border border-surface-300 bg-surface-100 px-3 text-xs font-medium text-navy-700 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
-            />
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleClearFilters}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-surface-300 bg-surface-50 px-3 text-xs font-medium text-navy-600 transition-colors hover:bg-surface-200 hover:text-navy-900"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Clear filters</span>
-              </button>
+            {dateFilter === 'custom' && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-1.5 text-navy-500">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    value={customRange.startDate}
+                    max={customRange.endDate}
+                    onChange={(e) => {
+                      setCustomRange({ ...customRange, startDate: e.target.value })
+                      setCurrentPage(1)
+                    }}
+                    className="rounded-lg border border-surface-300 bg-surface-100 px-2.5 py-1 text-xs text-navy-800 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-navy-500">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    value={customRange.endDate}
+                    min={customRange.startDate}
+                    onChange={(e) => {
+                      setCustomRange({ ...customRange, endDate: e.target.value })
+                      setCurrentPage(1)
+                    }}
+                    className="rounded-lg border border-surface-300 bg-surface-100 px-2.5 py-1 text-xs text-navy-800 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100"
+                  />
+                </label>
+              </div>
             )}
           </div>
         </div>
@@ -296,7 +414,7 @@ export default function Payments() {
                   <th className="px-4 py-3">Gateway</th>
                   <th className="px-4 py-3">Payment Status</th>
                   <th className="px-4 py-3">Created At</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -340,7 +458,7 @@ export default function Payments() {
                         className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-primary-600 transition-colors hover:bg-primary-50 hover:text-primary-700"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        <span>View</span>
+                        <span>View Details</span>
                       </button>
                     </td>
                   </tr>
@@ -350,14 +468,37 @@ export default function Payments() {
           </div>
         )}
 
-        {/* Pagination */}
+        {/* Pagination & Rows Per Page */}
         <div className="mt-3 flex flex-col items-center justify-between gap-3 border-t border-surface-200 px-3 pt-3 sm:flex-row">
-          <p className="text-xs text-navy-400">
-            Showing <span className="font-semibold text-navy-700">{startRecord}</span> to{' '}
-            <span className="font-semibold text-navy-700">{endRecord}</span> of{' '}
-            <span className="font-semibold text-navy-700">{filteredPayments.length}</span>{' '}
-            payments
-          </p>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-navy-400">
+            <p>
+              Showing <span className="font-semibold text-navy-700">{startRecord}</span> to{' '}
+              <span className="font-semibold text-navy-700">{endRecord}</span> of{' '}
+              <span className="font-semibold text-navy-700">
+                {filteredPayments.length}
+              </span>{' '}
+              payments
+            </p>
+
+            <label className="flex items-center gap-1.5">
+              <span>Rows:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value))
+                  setCurrentPage(1)
+                }}
+                aria-label="Rows per page"
+                className="h-7 rounded-md border border-surface-300 bg-surface-100 px-2 text-xs font-medium text-navy-700 outline-none focus:border-primary-400"
+              >
+                {pageSizeOptions.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -398,6 +539,11 @@ export default function Payments() {
           </div>
         </div>
       </Card>
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
     </div>
   )
 }

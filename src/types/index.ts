@@ -107,14 +107,33 @@ export type OrchestrationPaymentStatus =
   | 'FAILED'
   | 'UNKNOWN'
 
+export interface Merchant {
+  merchantId: string
+  merchantName: string
+}
+
+export interface Gateway {
+  id: GatewayId
+  name: GatewayId
+  health: GatewayHealthStatus
+}
+
+export interface PaymentEvent {
+  id: string
+  stage: OrchestrationPaymentStatus
+  title: string
+  description: string
+  timestamp: string
+}
+
 export interface GatewayAttempt {
   attemptNumber: number
   gateway: GatewayId
-  status: 'SUCCESS' | 'FAILED' | 'PROCESSING' | 'UNKNOWN'
+  requestTime: string
   responseTimeMs: number | null
-  timestamp: string
-  steps: string[]
-  errorMessage?: string
+  status: 'SUCCESS' | 'FAILED' | 'PROCESSING' | 'UNKNOWN'
+  responseMessage: string
+  gatewayReferenceId: string
 }
 
 export interface ManagedPayment {
@@ -127,10 +146,15 @@ export interface ManagedPayment {
   currency: 'INR'
   status: OrchestrationPaymentStatus
   gateway: GatewayId
+  gatewayStatus: GatewayHealthStatus
+  gatewayReferenceId: string
   /** ISO date YYYY-MM-DD for date filtering */
   createdDate: string
   createdAtDisplay: string
   updatedAtDisplay: string
   paymentMethod: string
+  events: PaymentEvent[]
   attempts: GatewayAttempt[]
 }
+
+export type Payment = ManagedPayment
